@@ -1,0 +1,11 @@
+version: '3.8'
+services:
+  detector:
+    build: .
+    ports:
+      - "5000:5000"
+    network_mode: host
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    restart: unless-stopped

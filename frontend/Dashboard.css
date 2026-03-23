@@ -1,0 +1,181 @@
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family: monospace;
+  background: #0d1117;
+  color: #c9d1d9;
+  padding: 20px;
+}
+
+h1 {
+  font-size: 16px;
+  color: #58a6ff;
+  margin-bottom: 16px;
+}
+
+.metrics {
+  display: flex;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.card {
+  background: #161b22;
+  border: 1px solid #30363d;
+  border-radius: 8px;
+  padding: 14px 18px;
+  flex: 1;
+}
+
+.card .label {
+  font-size: 11px;
+  color: #8b949e;
+  margin-bottom: 4px;
+}
+
+.card .value {
+  font-size: 24px;
+  font-weight: bold;
+}
+
+.red {
+  color: #f85149;
+}
+
+.amber {
+  color: #d29922;
+}
+
+.green {
+  color: #3fb950;
+}
+
+.blue {
+  color: #58a6ff;
+}
+
+.panels {
+  display: flex;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.panel {
+  background: #161b22;
+  border: 1px solid #30363d;
+  border-radius: 8px;
+  padding: 14px;
+  flex: 1;
+}
+
+.panel h2 {
+  font-size: 11px;
+  color: #8b949e;
+  margin-bottom: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.alert {
+  padding: 6px 10px;
+  border-radius: 6px;
+  margin-bottom: 5px;
+  font-size: 11px;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.alert.critical {
+  background: rgba(248, 81, 73, 0.1);
+  border: 1px solid rgba(248, 81, 73, 0.3);
+}
+
+.alert.warning {
+  background: rgba(210, 153, 34, 0.1);
+  border: 1px solid rgba(210, 153, 34, 0.3);
+}
+
+.badge {
+  font-size: 9px;
+  padding: 1px 5px;
+  border-radius: 3px;
+  font-weight: bold;
+  flex-shrink: 0;
+}
+
+.badge.critical {
+  background: rgba(248, 81, 73, 0.2);
+  color: #f85149;
+}
+
+.badge.warning {
+  background: rgba(210, 153, 34, 0.2);
+  color: #d29922;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 10px;
+}
+
+th {
+  color: #8b949e;
+  text-align: left;
+  padding: 4px 8px;
+  border-bottom: 1px solid #30363d;
+}
+
+td {
+  padding: 4px 8px;
+  border-bottom: 1px solid #21262d;
+}
+
+.pill {
+  padding: 1px 6px;
+  border-radius: 10px;
+  font-size: 9px;
+  font-weight: bold;
+}
+
+.pill.Tunneling {
+  background: rgba(248, 81, 73, 0.15);
+  color: #f85149;
+}
+
+.pill.Suspicious {
+  background: rgba(210, 153, 34, 0.15);
+  color: #d29922;
+}
+
+.pill.Legitimate {
+  background: rgba(63, 185, 80, 0.15);
+  color: #3fb950;
+}
+
+.status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: #8b949e;
+  margin-bottom: 16px;
+}
+
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #3fb950;
+  animation: blink 1.5s infinite;
+}
+
+@keyframes blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.3; }
+}

@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Traffic Graph — DNS Tunnel Detector</title>
+<link rel="stylesheet" href="/static/base.css">
+<link rel="stylesheet" href="/static/graph.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.6.1/socket.io.min.js"></script>
+</head>
+<body>
+
+<nav>
+  <div class="nav-logo">DNS<span>·</span>DETECT</div>
+  <a href="/" class="nav-link">Dashboard</a>
+  <a href="/alerts" class="nav-link">Alerts</a>
+  <a href="/graph" class="nav-link active">Traffic Graph</a>
+  <div class="nav-status"><div class="dot"></div><span id="statusText">Connecting...</span></div>
+</nav>
+
+<div class="page">
+  <div class="controls">
+    <span class="ctrl-label">Window</span>
+    <button class="ctrl-btn on" onclick="setMax(100,this)">100</button>
+    <button class="ctrl-btn" onclick="setMax(300,this)">300</button>
+    <button class="ctrl-btn" onclick="setMax(600,this)">600</button>
+    <div class="sep"></div>
+    <button class="ctrl-btn on" id="btnPkt" onclick="toggleLayer('pkt')">Packets</button>
+    <button class="ctrl-btn on" id="btnML"  onclick="toggleLayer('ml')">ML Score</button>
+    <div class="legend">
+      <div class="leg"><div class="leg-line" style="background:#58a6ff"></div>Packets</div>
+      <div class="leg"><div class="leg-line" style="background:#d29922"></div>ML Score</div>
+      <div class="leg"><div class="leg-line" style="background:#f85149"></div>Tunnel</div>
+    </div>
+  </div>
+
+  <div class="graph-card">
+    <canvas id="g"></canvas>
+  </div>
+
+  <div class="stats-row">
+    <div class="stat"><div class="stat-label">Total packets</div><div class="stat-val blue"  id="sTotal">0</div></div>
+    <div class="stat"><div class="stat-label">Peak ML score</div><div class="stat-val red"   id="sPeak">0.000</div></div>
+    <div class="stat"><div class="stat-label">Avg ML score</div><div class="stat-val amber"  id="sAvg">0.000</div></div>
+    <div class="stat"><div class="stat-label">Tunnel events</div><div class="stat-val red"   id="sTunnel">0</div></div>
+    <div class="stat"><div class="stat-label">Suspicious</div><div class="stat-val amber"    id="sSuspect">0</div></div>
+  </div>
+
+  <div class="timeline-card">
+    <div class="section-title">Packet timeline</div>
+    <div class="tl-scroll" id="timeline"></div>
+  </div>
+</div>
+
+<script>
+const canvas = document.getElementById('g');
+const ctx    = canvas.getContext('2d');
+
+function sizeCanvas() {
+  canvas.width  = canvas.parentElement.clientWidth - 40;
+  canvas.height = 300;
+}
+sizeCanvas();
+window.addEventListener('resize', () => { sizeCanvas(); draw(); });
+
+const PAD = { l:44, r:44, t:20, b:32 };
+let MAX     = 100;
+let showPkt = true;
+let showML  = true;
+const pts   = [];
+let totalPkts = 0, tunnelCount = 0, suspectCount = 0;
+
+function setMax(n, btn) {
+  MAX = n;
+  document.querySelectorAll('.ctrl-btn').forEach(b => {
+    if (['100','300','600'].includes(b.textContent)) b.classList.remove('on');
+  });
+  btn.classList.add('on');
+  while (pts.length > MAX) pts.shift();
+  draw();
+}
+
+function toggleLayer(l) {
+  if (l === 'pkt') { showPkt = !showPkt; document.getElementById('btnPkt').classList.toggle('on'); }
+  else             { showML  = !showML;  document.getElementById('btnML').classList.toggle('on'); }
+  draw();
+}
+
+function addPoint(ml, verdict) {
+  pts.push({ ts: new Date().toTimeString().slice(0,8), ml, verdict });
+  if (pts.length > MAX) pts.shift();
+  totalPkts++;
+  if (verdict === 'Tunneling')  tunnelCount++;
+  if (verdict === 'Suspicious') suspectCount++;
+  updateStats();
+  draw();
+}
+
+function updateStats() {
+  document.getElementById('sTotal').textContent   = totalPkts.toLocaleString();
+  document.getElementById('sTunnel').textContent  = tunnelCount;
+  document.getElementById('sSuspect').textContent = suspectCount;
+  if (pts.length > 0) {
+    const scores = pts.map(p => p.ml);
+    document.getElementById('sPeak').textContent = Math.max(...scores).toFixed(3);
+    document.getElementById('sAvg').textContent  = (scores.reduce((a,b)=>a+b,0)/scores.length).toFixed(3);
+  }
+}
+
+function draw() {
+  const W  = canvas.width, H = canvas.height;
+  const pw = W - PAD.l - PAD.r;
+  const ph = H - PAD.t - PAD.b;
+
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = '#060910';
+  ctx.fillRect(0, 0, W, H);
+
+  ctx.strokeStyle = 'rgba(255,255,255,0.05)';
+  ctx.lineWidth = 1;
+  for (let i = 0; i <= 4; i++) {
+    const y = PAD.t + ph/4*i;
+    ctx.beginPath(); ctx.moveTo(PAD.l, y); ctx.lineTo(PAD.l+pw, y); ctx.stroke();
+  }
+
+  ctx.font = '9px JetBrains Mono,monospace';
+  ctx.fillStyle = '#d29922'; ctx.textAlign = 'right';
+  for (let i = 0; i <= 4; i++) {
+    ctx.fillText((1-i/4).toFixed(1), PAD.l-6, PAD.t+ph/4*i+3);
+  }
+
+  if (pts.length < 2) {
+    ctx.fillStyle = '#555'; ctx.font = '12px JetBrains Mono,monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('Waiting for packets...', W/2, H/2);
+    return;
+  }
+
+  ctx.fillStyle = '#8b949e'; ctx.textAlign = 'center';
+  ctx.font = '9px JetBrains Mono,monospace';
+  let lastSec = '';
+  pts.forEach((p, i) => {
+    const sec = p.ts.slice(3);
+    if (sec !== lastSec) {
+      const x = PAD.l + pw * (i / (MAX-1));
+      ctx.strokeStyle = 'rgba(255,255,255,0.15)';
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(x, PAD.t+ph); ctx.lineTo(x, PAD.t+ph+4); ctx.stroke();
+      ctx.fillText(sec, x, H-4);
+      lastSec = sec;
+    }
+  });
+
+  function X(i) { return PAD.l + pw * (i / (MAX-1)); }
+
+  if (showPkt) {
+    const barW = Math.max(2, (pw / MAX) - 1);
+    pts.forEach((p, i) => {
+      const x    = X(i);
+      const barH = 20 + p.ml * (ph - 40);
+      const col  = p.verdict === 'Tunneling'  ? 'rgba(248,81,73,0.65)'
+                 : p.verdict === 'Suspicious' ? 'rgba(210,153,34,0.55)'
+                 :                              'rgba(88,166,255,0.35)';
+      ctx.fillStyle = col;
+      ctx.fillRect(x - barW/2, PAD.t+ph-barH, barW, barH);
+    });
+
+    ctx.beginPath(); ctx.strokeStyle = '#58a6ff'; ctx.lineWidth = 2;
+    pts.forEach((p, i) => {
+      const x = X(i), y = PAD.t+ph - (20 + p.ml*(ph-40));
+      i === 0 ? ctx.moveTo(x,y) : ctx.lineTo(x,y);
+    });
+    ctx.stroke();
+  }
+
+  if (showML) {
+    ctx.beginPath(); ctx.strokeStyle = '#d29922'; ctx.lineWidth = 2;
+    pts.forEach((p, i) => {
+      const x = X(i), y = PAD.t+ph - p.ml*ph;
+      i === 0 ? ctx.moveTo(x,y) : ctx.lineTo(x,y);
+    });
+    ctx.stroke();
+
+    pts.forEach((p, i) => {
+      if (p.verdict === 'Tunneling') {
+        const x = X(i);
+        ctx.strokeStyle = 'rgba(248,81,73,0.35)';
+        ctx.lineWidth = 1; ctx.setLineDash([4,4]);
+        ctx.beginPath(); ctx.moveTo(x, PAD.t); ctx.lineTo(x, PAD.t+ph); ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        ctx.arc(x, PAD.t+ph-p.ml*ph, 4, 0, Math.PI*2);
+        ctx.fillStyle = '#f85149'; ctx.fill();
+      }
+    });
+  }
+}
+
+draw();
+
+function addTimelineRow(p) {
+  const tl     = document.getElementById('timeline');
+  const div    = document.createElement('div');
+  div.className = 'tl-item';
+  const score  = parseFloat(p.ml_score) || 0;
+  const dotCol = p.ml_label==='Tunneling'?'#f85149':p.ml_label==='Suspicious'?'#d29922':'#3fb950';
+  const sc     = score>0.75?'#f85149':score>0.45?'#d29922':'#8b949e';
+  div.innerHTML = `
+    <span class="tl-time">${p.timestamp}</span>
+    <span class="tl-dot" style="background:${dotCol}"></span>
+    <span class="tl-domain" title="${p.domain}">${p.domain}</span>
+    <span style="color:${sc};font-size:10px;flex-shrink:0">${score.toFixed(3)}</span>
+    <span class="pill ${p.ml_label}">${p.ml_label}</span>`;
+  tl.insertBefore(div, tl.firstChild);
+  while (tl.children.length > 150) tl.removeChild(tl.lastChild);
+}
+
+const socket = io();
+socket.on('connect',    () => { document.getElementById('statusText').textContent = 'Live'; });
+socket.on('disconnect', () => { document.getElementById('statusText').textContent = 'Disconnected'; });
+
+socket.on('stats', (data) => {
+  if (data.recent_packets && data.recent_packets.length) {
+    [...data.recent_packets].reverse().forEach(p => {
+      addPoint(parseFloat(p.ml_score)||0, p.ml_label);
+      addTimelineRow(p);
+    });
+  }
+});
+
+socket.on('packet', (p) => {
+  addPoint(parseFloat(p.ml_score)||0, p.ml_label);
+  addTimelineRow(p);
+});
+</script>
+</body>
+</html>

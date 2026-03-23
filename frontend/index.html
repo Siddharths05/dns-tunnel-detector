@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>DNS Tunnel Detector</title>
+<link rel="stylesheet" href="/static/base.css">
+<link rel="stylesheet" href="/static/dashboard.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.6.1/socket.io.min.js"></script>
+</head>
+<body>
+
+<nav>
+  <div class="nav-logo">DNS<span>·</span>DETECT</div>
+  <a href="/" class="nav-link active">Dashboard</a>
+  <a href="/alerts" class="nav-link">Alerts</a>
+  <a href="/graph" class="nav-link">Traffic Graph</a>
+  <div class="nav-status"><div class="dot"></div><span id="statusText">Connecting...</span></div>
+</nav>
+
+<div class="page">
+  <div class="metrics">
+    <div class="card"><div class="label">Total packets</div><div class="value blue" id="mTotal">0</div><div class="sub">captured this session</div></div>
+    <div class="card"><div class="label">Tunnel alerts</div><div class="value red" id="mTunnel">0</div><div class="sub">critical detections</div></div>
+    <div class="card"><div class="label">Suspicious</div><div class="value amber" id="mSuspect">0</div><div class="sub">needs investigation</div></div>
+    <div class="card"><div class="label">Legitimate</div><div class="value green" id="mLegit">0</div><div class="sub">clean traffic</div></div>
+  </div>
+
+  <div class="row">
+    <div class="panel" style="flex:2">
+      <div class="panel-header">
+        <span class="panel-title">Live traffic
+          <span style="color:#58a6ff;margin-left:8px">■ pkts</span>
+          <span style="color:#d29922;margin-left:6px">■ ML score</span>
+        </span>
+        <a href="/graph" class="panel-action">expand →</a>
+      </div>
+      <canvas id="g"></canvas>
+    </div>
+    <div class="panel" style="flex:1;overflow-y:auto;max-height:210px">
+      <div class="panel-header">
+        <span class="panel-title">Recent alerts</span>
+        <a href="/alerts" class="panel-action">view all →</a>
+      </div>
+      <div id="alertList"><div class="empty">No alerts yet...</div></div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="panel-header"><span class="panel-title">Packet inspector</span></div>
+    <div style="overflow-x:auto">
+      <table>
+        <thead><tr><th>Time</th><th>Source IP</th><th>Domain</th><th>Type</th><th>Entropy</th><th>ML Score</th><th>Verdict</th></tr></thead>
+        <tbody id="packetTable"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<script>
+const canvas = document.getElementById('g');
+const ctx    = canvas.getContext('2d');
+
+function sizeCanvas() {
+  canvas.width  = canvas.parentElement.clientWidth - 32;
+  canvas.height = 160;
+}
+sizeCanvas();
+window.addEventListener('resize', () => { sizeCanvas(); draw(); });
+
+const PAD = { l:40, r:40, t:12, b:28 };
+const pts  = [];
+const MAX  = 200;
+
+function addPoint(ml, verdict) {
+  pts.push({ ts: new Date().toTimeString().slice(0,8), ml, verdict });
+  if (pts.length > MAX) pts.shift();
+  draw();
+}
+
+function draw() {
+  const W = canvas.width, H = canvas.height;
+  const pw = W - PAD.l - PAD.r;
+  const ph = H - PAD.t - PAD.b;
+
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = '#060910';
+  ctx.fillRect(0, 0, W, H);
+
+  ctx.strokeStyle = 'rgba(255,255,255,0.05)';
+  ctx.lineWidth = 1;
+  for (let i = 0; i <= 4; i++) {
+    const y = PAD.t + ph/4*i;
+    ctx.beginPath(); ctx.moveTo(PAD.l, y); ctx.lineTo(PAD.l+pw, y); ctx.stroke();
+  }
+
+  ctx.font = '9px JetBrains Mono,monospace';
+  ctx.fillStyle = '#d29922'; ctx.textAlign = 'right';
+  for (let i = 0; i <= 4; i++) {
+    ctx.fillText((1-i/4).toFixed(1), PAD.l-5, PAD.t+ph/4*i+3);
+  }
+
+  if (pts.length < 2) {
+    ctx.fillStyle = '#555'; ctx.font = '11px JetBrains Mono,monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('Waiting for packets...', W/2, H/2);
+    return;
+  }
+
+  ctx.fillStyle = '#8b949e'; ctx.textAlign = 'center';
+  ctx.font = '9px JetBrains Mono,monospace';
+  let lastSec = '';
+  pts.forEach((p, i) => {
+    const sec = p.ts.slice(3);
+    if (sec !== lastSec) {
+      const x = PAD.l + pw * (i / (MAX-1));
+      ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(x, PAD.t+ph); ctx.lineTo(x, PAD.t+ph+4); ctx.stroke();
+      ctx.fillText(sec, x, H-3);
+      lastSec = sec;
+    }
+  });
+
+  function X(i) { return PAD.l + pw * (i / (MAX-1)); }
+
+  const barW = Math.max(2, (pw / MAX) - 1);
+  pts.forEach((p, i) => {
+    const x    = X(i);
+    const barH = 14 + p.ml * (ph - 24);
+    const col  = p.verdict === 'Tunneling'  ? 'rgba(248,81,73,0.65)'
+               : p.verdict === 'Suspicious' ? 'rgba(210,153,34,0.55)'
+               :                              'rgba(88,166,255,0.35)';
+    ctx.fillStyle = col;
+    ctx.fillRect(x - barW/2, PAD.t+ph-barH, barW, barH);
+  });
+
+  ctx.beginPath(); ctx.strokeStyle = '#58a6ff'; ctx.lineWidth = 2;
+  pts.forEach((p, i) => {
+    const x = X(i), y = PAD.t+ph - (14 + p.ml*(ph-24));
+    i === 0 ? ctx.moveTo(x,y) : ctx.lineTo(x,y);
+  });
+  ctx.stroke();
+
+  ctx.beginPath(); ctx.strokeStyle = '#d29922'; ctx.lineWidth = 1.5;
+  pts.forEach((p, i) => {
+    const x = X(i), y = PAD.t+ph - p.ml*ph;
+    i === 0 ? ctx.moveTo(x,y) : ctx.lineTo(x,y);
+  });
+  ctx.stroke();
+
+  pts.forEach((p, i) => {
+    if (p.verdict === 'Tunneling') {
+      const x = X(i);
+      ctx.strokeStyle = 'rgba(248,81,73,0.3)';
+      ctx.lineWidth = 1; ctx.setLineDash([3,3]);
+      ctx.beginPath(); ctx.moveTo(x, PAD.t); ctx.lineTo(x, PAD.t+ph); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.arc(x, PAD.t+ph-p.ml*ph, 3, 0, Math.PI*2);
+      ctx.fillStyle = '#f85149'; ctx.fill();
+    }
+  });
+}
+
+draw();
+
+const socket = io();
+let counts = { total:0, tunnel:0, suspect:0, legit:0 };
+
+socket.on('connect',    () => { document.getElementById('statusText').textContent = 'Live'; });
+socket.on('disconnect', () => { document.getElementById('statusText').textContent = 'Disconnected'; });
+
+function updateCounters() {
+  document.getElementById('mTotal').textContent   = counts.total.toLocaleString();
+  document.getElementById('mTunnel').textContent  = counts.tunnel.toLocaleString();
+  document.getElementById('mSuspect').textContent = counts.suspect.toLocaleString();
+  document.getElementById('mLegit').textContent   = counts.legit.toLocaleString();
+}
+
+function addAlert(a) {
+  const list = document.getElementById('alertList');
+  const ph   = list.querySelector('.empty'); if (ph) ph.remove();
+  const el   = document.createElement('a');
+  el.href      = `/alerts#${encodeURIComponent(a.domain)}`;
+  el.className = `alert-row ${a.severity}`;
+  el.innerHTML = `<span class="badge ${a.severity}">${a.severity.toUpperCase()}</span>
+    <span class="alert-domain">${a.domain}</span>
+    <span class="alert-time">${a.time}</span>`;
+  list.insertBefore(el, list.firstChild);
+  while (list.children.length > 8) list.removeChild(list.lastChild);
+}
+
+function addRow(p) {
+  const tbody = document.getElementById('packetTable');
+  const row   = document.createElement('tr');
+  const score = parseFloat(p.ml_score) || 0;
+  const ent   = parseFloat(p.entropy)  || 0;
+  const sc    = score>0.75?'#f85149':score>0.45?'#d29922':'#8b949e';
+  row.innerHTML = `<td>${p.timestamp}</td><td>${p.src_ip}</td>
+    <td style="max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${p.domain}">${p.domain}</td>
+    <td>${p.type}</td><td>${ent.toFixed(3)}</td>
+    <td style="color:${sc}">${score.toFixed(3)}</td>
+    <td><span class="pill ${p.ml_label}">${p.ml_label}</span></td>`;
+  tbody.insertBefore(row, tbody.firstChild);
+  while (tbody.rows.length > 50) tbody.deleteRow(tbody.rows.length-1);
+}
+
+socket.on('stats', (data) => {
+  counts.total   = data.total_packets  || 0;
+  counts.tunnel  = data.tunnel_count   || 0;
+  counts.suspect = data.suspect_count  || 0;
+  counts.legit   = data.legit_count    || 0;
+  updateCounters();
+  if (data.recent_alerts && data.recent_alerts.length) {
+    document.getElementById('alertList').innerHTML = '';
+    data.recent_alerts.slice(0,8).forEach(addAlert);
+  }
+  if (data.recent_packets && data.recent_packets.length) {
+    document.getElementById('packetTable').innerHTML = '';
+    [...data.recent_packets].reverse().forEach(p => {
+      addRow(p);
+      addPoint(parseFloat(p.ml_score)||0, p.ml_label);
+    });
+  }
+});
+
+socket.on('packet', (p) => {
+  counts.total++;
+  if (p.ml_label === 'Tunneling')       counts.tunnel++;
+  else if (p.ml_label === 'Suspicious') counts.suspect++;
+  else                                   counts.legit++;
+  updateCounters();
+  addPoint(parseFloat(p.ml_score)||0, p.ml_label);
+  addRow(p);
+});
+
+socket.on('alert', addAlert);
+</script>
+</body>
+</html>

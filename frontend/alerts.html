@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Alerts — DNS Tunnel Detector</title>
+<link rel="stylesheet" href="/static/base.css">
+<link rel="stylesheet" href="/static/alerts.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.6.1/socket.io.min.js"></script>
+</head>
+<body>
+
+<nav>
+  <div class="nav-logo">DNS<span>·</span>DETECT</div>
+  <a href="/" class="nav-link">Dashboard</a>
+  <a href="/alerts" class="nav-link active">Alerts</a>
+  <a href="/graph" class="nav-link">Traffic Graph</a>
+  <div class="nav-status"><div class="dot"></div><span id="statusText">Connecting...</span></div>
+</nav>
+
+<div class="page">
+  <div class="page-header">
+    <h1>Alert Log</h1>
+    <p>Click any alert to see full detection details, reason flags, and raw packet data</p>
+  </div>
+
+  <div class="filters">
+    <button class="filter-btn active" onclick="setFilter('all',this)">All</button>
+    <button class="filter-btn critical" onclick="setFilter('critical',this)">Critical</button>
+    <button class="filter-btn warning" onclick="setFilter('warning',this)">Warning</button>
+    <span class="alert-count" id="alertCount">0 alerts</span>
+  </div>
+
+  <div class="alerts-list" id="alertsList">
+    <div class="empty-state">
+      <div class="icon">◎</div>
+      <div>No alerts yet — monitoring live traffic...</div>
+    </div>
+  </div>
+</div>
+
+<script>
+const socket = io();
+const allAlerts = [];
+let currentFilter = 'all';
+
+socket.on('connect',    () => { document.getElementById('statusText').textContent = 'Live'; });
+socket.on('disconnect', () => { document.getElementById('statusText').textContent = 'Disconnected'; });
+
+function setFilter(f, btn) {
+  currentFilter = f;
+  document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  renderAlerts();
+}
+
+function renderAlerts() {
+  const list     = document.getElementById('alertsList');
+  const filtered = currentFilter === 'all' ? allAlerts : allAlerts.filter(a => a.severity === currentFilter);
+  document.getElementById('alertCount').textContent = filtered.length + ' alert' + (filtered.length !== 1 ? 's' : '');
+
+  if (filtered.length === 0) {
+    list.innerHTML = `<div class="empty-state"><div class="icon">◎</div><div>No ${currentFilter === 'all' ? '' : currentFilter + ' '}alerts yet</div></div>`;
+    return;
+  }
+
+  list.innerHTML = '';
+  filtered.forEach((a, idx) => {
+    const score      = parseFloat(a.ml_score) || 0;
+    const scoreColor = score > 0.75 ? '#f85149' : score > 0.45 ? '#d29922' : '#8b949e';
+    const flags      = a.reason ? a.reason.split(', ') : ['Flagged by detection rules'];
+    const card       = document.createElement('div');
+    card.className   = `alert-card ${a.severity}`;
+    card.id          = `alert-${idx}`;
+    card.innerHTML   = `
+      <div class="alert-summary" onclick="this.parentElement.classList.toggle('expanded')">
+        <span class="badge ${a.severity}">${a.severity.toUpperCase()}</span>
+        <span class="alert-domain-text">${a.domain}</span>
+        <span class="alert-score" style="background:${scoreColor}22;color:${scoreColor}">ML ${score.toFixed(3)}</span>
+        <span class="alert-ts">${a.time}</span>
+        <span class="alert-chevron">›</span>
+      </div>
+      <div class="alert-detail">
+        <div class="detail-grid">
+          <div><div class="detail-label">Source IP</div><div class="detail-value">${a.src_ip || '—'}</div></div>
+          <div><div class="detail-label">Domain</div><div class="detail-value" style="word-break:break-all">${a.domain}</div></div>
+          <div><div class="detail-label">Detected at</div><div class="detail-value">${a.time}</div></div>
+          <div><div class="detail-label">ML Score</div><div class="detail-value" style="color:${scoreColor}">${score.toFixed(4)}</div></div>
+          <div><div class="detail-label">Severity</div><div class="detail-value" style="color:${scoreColor}">${a.severity.toUpperCase()}</div></div>
+          <div><div class="detail-label">Flags triggered</div><div class="detail-value">${flags.length}</div></div>
+        </div>
+        <div class="reason-list">
+          <div class="reason-title">Detection reasons</div>
+          ${flags.map(f => `<div class="reason-item">${f}</div>`).join('')}
+        </div>
+        <div>
+          <div class="raw-title">Raw log</div>
+          <div class="raw-block">${buildRaw(a, score)}</div>
+        </div>
+      </div>`;
+    list.appendChild(card);
+  });
+
+  const hash = window.location.hash.slice(1);
+  if (hash) {
+    const match = filtered.findIndex(a => encodeURIComponent(a.domain) === hash);
+    if (match >= 0) {
+      const el = document.getElementById(`alert-${match}`);
+      if (el) { el.classList.add('expanded'); el.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+    }
+  }
+}
+
+function buildRaw(a, score) {
+  const isBad  = score > 0.75;
+  const isWarn = score > 0.45;
+  const lines  = [
+    ['timestamp',  a.time],
+    ['src_ip',     a.src_ip || 'unknown'],
+    ['domain',     a.domain],
+    ['severity',   a.severity],
+    ['ml_score',   score.toFixed(4)],
+    ['reason',     a.reason || 'rule_flagged'],
+    ['detection',  'entropy+frequency+ml_classifier'],
+    ['action',     isBad ? 'BLOCK_RECOMMENDED' : 'MONITOR'],
+  ];
+  return lines.map(([k, v]) => {
+    const cls = (k === 'ml_score' && isBad) ? 'bad' : (k === 'ml_score' && isWarn) ? 'warn' : (k === 'severity' && isBad) ? 'bad' : '';
+    return `<span class="raw-key">${k.padEnd(16)}</span>= <span class="raw-val ${cls}">${v}</span>`;
+  }).join('\n');
+}
+
+socket.on('stats', (data) => {
+  if (data.recent_alerts && data.recent_alerts.length) {
+    allAlerts.length = 0;
+    data.recent_alerts.forEach(a => allAlerts.push(a));
+    renderAlerts();
+  }
+});
+
+socket.on('alert', (a) => {
+  allAlerts.unshift(a);
+  renderAlerts();
+});
+</script>
+</body>
+</html>

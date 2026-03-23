@@ -1,0 +1,14 @@
+python -c "import pandas; import sklearn; import flask; import scapy; print('All good!')"
+```
+
+---
+
+
+scapy
+pandas
+scikit-learn
+flask
+flask-socketio
+eventlet
+joblib
+numpy
